@@ -49,19 +49,19 @@ dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:v
 <button onclick="cur=new Date();render()">Aujourd'hui</button><span class="sp"></span>
 <span id="vw"><button data-v="month">Mois</button><button data-v="week">Semaine</button><button data-v="day">Jour</button></span>
 <button class="p" onclick="openForm(null,Math.ceil(Date.now()/36e5)*36e5)">+ Nouvelle réservation</button></div>
-<div id="cal"></div></main>
+<div id="st" style="color:#b3261e;font-size:12px;margin-bottom:4px"></div><div id="cal"></div></main>
 <dialog id="dlg"><h3 style="margin-top:0">Réservation</h3>
 <label class="f">Matériel</label><select id="fm"></select>
 <label class="f">Utilisateur</label><input id="fu" list="dl" placeholder="Votre nom"><datalist id="dl"></datalist>
 <label class="f">Début</label><input id="fs" type="datetime-local">
 <label class="f">Fin</label><input id="fe" type="datetime-local">
-<label class="f">Commentaire</label><textarea id="fc" rows="2"></textarea>
+<label class="f" id="lc">Commentaire</label><textarea id="fc" rows="2"></textarea>
 <p id="er" style="color:#b3261e;margin:8px 0"></p>
 <div class="bar"><button class="d" id="del" onclick="del()">Supprimer</button><span class="sp"></span>
 <button onclick="$('dlg').close()">Annuler</button><button class="p" onclick="save()">Enregistrer</button></div></dialog>
 <script>
 const H0=7,H1=21,HP=40,PAL=['#b9567f','#3a86c8','#2e9e6b','#d98a1f','#7e57c2','#c0504d','#1f9aa8','#8a6d3b','#5b7083','#a24ca8'];
-let view='month',cur=new Date(),res=[],mat={},users=new Set(),off=new Set(),editing=null,armed=0,lastUser='';
+let view='month',cur=new Date(),res=[],mat={},users=new Set(),off=new Set(),editing=null,armed=0,lastUser='',rcols=[];
 try{lastUser=localStorage.getItem('resUser')||''}catch(e){}
 const $=id=>document.getElementById(id);
 const sd=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
@@ -74,13 +74,19 @@ const loc=ms=>new Date(ms-new Date(ms).getTimezoneOffset()*6e4).toISOString().sl
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const col=r=>PAL[r.m%PAL.length];
 
-async function load(rows){
-  const t=await grist.docApi.fetchTable('Materiel');
-  mat={};
-  t.id.forEach((id,i)=>mat[id]={id,nom:t.Nom[i]||'',type:t.Type?t.Type[i]||'':'',ref:t.Reference?t.Reference[i]||'':'',actif:t.Actif?t.Actif[i]!==false:true});
-  res=rows.map(r=>({id:r.id,m:r.Materiel,u:r.Utilisateur||'',s:(+r.Debut||0)*1000,e:(+r.Fin||0)*1000,c:r.Commentaire||''})).filter(r=>r.s&&r.e&&mat[r.m]);
-  users=new Set(res.map(r=>r.u).filter(Boolean));
-  fillFilters();render();
+const ms=v=>{v=+v||0;return v>1e11?v:v*1000};
+async function load(){
+  try{
+    const rt=await grist.docApi.fetchTable('Reservations');rcols=Object.keys(rt);
+    const all=rt.id.map((id,i)=>{const o={id};rcols.forEach(c=>o[c]=rt[c][i]);return o});
+    const t=await grist.docApi.fetchTable('Materiel');
+    mat={};
+    t.id.forEach((id,i)=>mat[id]={id,nom:t.Nom[i]||'',type:t.Type?t.Type[i]||'':'',ref:t.Reference?t.Reference[i]||'':'',actif:t.Actif?t.Actif[i]!==false:true});
+    res=all.map(r=>({id:r.id,m:r.Materiel,u:r.Utilisateur||'',s:ms(r.Debut),e:ms(r.Fin),c:r.Commentaire||''})).filter(r=>r.s&&r.e&&mat[r.m]);
+    $('st').textContent=all.length>res.length?`${all.length-res.length} réservation(s) non affichée(s) : matériel introuvable ou dates vides.`:'';
+    users=new Set(res.map(r=>r.u).filter(Boolean));
+    fillFilters();render();
+  }catch(z){$('st').textContent='Erreur de chargement : '+z.message}
 }
 function fillFilters(){
   const ts=[...new Set(Object.values(mat).map(m=>m.type).filter(Boolean))].sort(),tv=$('ft').value;
@@ -148,24 +154,29 @@ function openForm(r,s){
   const b=r?r.s:s;
   if(r)$('fm').value=r.m;
   $('fu').value=r?r.u:lastUser;$('fs').value=loc(b);$('fe').value=loc(r?r.e:b+36e5);$('fc').value=r?r.c:'';
+  $('lc').hidden=$('fc').hidden=!rcols.includes('Commentaire');
   $('dlg').showModal();
 }
 async function save(){
   const m=+$('fm').value,u=$('fu').value.trim(),s=new Date($('fs').value).getTime(),e=new Date($('fe').value).getTime();
+  const need=['Materiel','Utilisateur','Debut','Fin'].filter(c=>!rcols.includes(c));
+  if(need.length){$('er').textContent='Colonnes manquantes dans la table Reservations : '+need.join(', ');return}
   const err=!m?'Choisissez un matériel.':!u?'Indiquez votre nom.':!(s<e)?'La fin doit être postérieure au début.':'';
   const x=err?null:res.find(r=>r.m===m&&(!editing||r.id!==editing.id)&&r.s<e&&s<r.e);
   if(err||x){$('er').textContent=err||`Déjà réservé par ${x.u} du ${full(x.s)} au ${full(x.e)}.`;return}
   lastUser=u;try{localStorage.setItem('resUser',u)}catch(z){}
-  const f={Materiel:m,Utilisateur:u,Debut:s/1000,Fin:e/1000,Commentaire:$('fc').value.trim()};
-  try{await grist.docApi.applyUserActions([editing?['UpdateRecord','Reservations',editing.id,f]:['AddRecord','Reservations',null,f]]);$('dlg').close()}
+  const f={Materiel:m,Utilisateur:u,Debut:s/1000,Fin:e/1000};
+  if(rcols.includes('Commentaire'))f.Commentaire=$('fc').value.trim();
+  try{await grist.docApi.applyUserActions([editing?['UpdateRecord','Reservations',editing.id,f]:['AddRecord','Reservations',null,f]]);await load();$('dlg').close()}
   catch(z){$('er').textContent='Erreur : '+z.message}
 }
 async function del(){
   if(!armed){armed=1;$('del').textContent='Confirmer ?';return}
-  try{await grist.docApi.applyUserActions([['RemoveRecord','Reservations',editing.id]]);$('dlg').close()}
+  try{await grist.docApi.applyUserActions([['RemoveRecord','Reservations',editing.id]]);await load();$('dlg').close()}
   catch(z){$('er').textContent='Erreur : '+z.message}
 }
 grist.ready({requiredAccess:'full'});
 grist.onRecords(load);
+setInterval(load,60000);
 render();
 </script></body></html>
