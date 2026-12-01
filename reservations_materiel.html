@@ -24,6 +24,7 @@ main{flex:1;display:flex;flex-direction:column;min-width:0;padding:10px}
 button{border:1px solid var(--l);background:#fff;border-radius:4px;padding:5px 10px;cursor:pointer;font:inherit;color:inherit}
 button.on{background:#dfe6ea;font-weight:600}button.p{background:var(--b);color:#fff;border-color:var(--b)}button.d{color:#b3261e}
 .sp{flex:1}
+.dt{display:flex;gap:4px}.dt input{flex:1}.dt select{width:64px}
 #cal{flex:1;overflow:auto;background:#fff;border:1px solid var(--l)}
 .mg{display:grid;grid-template-columns:repeat(7,1fr);min-height:100%}
 .mh{text-align:center;font-weight:700;padding:4px;border-bottom:1px solid var(--l);background:#f7f9fa;position:sticky;top:0;z-index:2}
@@ -53,8 +54,8 @@ dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:v
 <dialog id="dlg"><h3 style="margin-top:0">Réservation</h3>
 <label class="f">Matériel</label><select id="fm"></select>
 <label class="f">Utilisateur</label><select id="fu"></select>
-<label class="f">Début</label><input id="fs" type="datetime-local">
-<label class="f">Fin</label><input id="fe" type="datetime-local">
+<label class="f">Début</label><div class="dt"><input id="fsd" type="date"><select id="fsh"></select><select id="fsm"></select></div>
+<label class="f">Fin</label><div class="dt"><input id="fed" type="date"><select id="feh"></select><select id="fem"></select></div>
 <label class="f" id="lc">Commentaire</label><textarea id="fc" rows="2"></textarea>
 <p id="er" style="color:#b3261e;margin:8px 0"></p>
 <div class="bar"><button class="d" id="del" onclick="del()">Supprimer</button><span class="sp"></span>
@@ -73,6 +74,12 @@ const full=ms=>new Date(ms).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:
 const loc=ms=>new Date(ms-new Date(ms).getTimezoneOffset()*6e4).toISOString().slice(0,16);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const col=r=>PAL[r.m%PAL.length];
+const pad=n=>String(n).padStart(2,'0');
+const HOPT=Array.from({length:24},(_,i)=>`<option>${pad(i)}</option>`).join(''),MOPT=[0,10,20,30,40,50].map(i=>`<option>${pad(i)}</option>`).join('');
+function setDT(k,t){const d=new Date(t),m=pad(d.getMinutes());$(k+'h').innerHTML=HOPT;$(k+'m').innerHTML=MOPT;
+  if(![...$(k+'m').options].some(o=>o.value===m))$(k+'m').add(new Option(m));
+  $(k+'d').value=loc(t).slice(0,10);$(k+'h').value=pad(d.getHours());$(k+'m').value=m}
+const getDT=k=>new Date(`${$(k+'d').value}T${$(k+'h').value}:${$(k+'m').value}`).getTime();
 
 const ms=v=>{v=+v||0;return v>1e11?v:v*1000};
 async function load(){
@@ -154,19 +161,19 @@ $('cal').onclick=e=>{
 function openForm(r,s){
   editing=r;armed=0;$('del').textContent='Supprimer';$('del').hidden=!r;$('er').textContent='';
   const ms=Object.values(mat).filter(m=>m.actif||(r&&r.m===m.id)).sort((a,b)=>(a.type+a.nom).localeCompare(b.type+b.nom,'fr'));
-  $('fm').innerHTML=ms.map(m=>`<option value="${m.id}">${esc(m.nom)}${m.type?' ('+esc(m.type)+')':''}${m.ref?' — '+esc(m.ref):''}</option>`).join('');
+  $('fm').innerHTML='<option value="">— Choisir —</option>'+ms.map(m=>`<option value="${m.id}">${esc(m.nom)}${m.type?' ('+esc(m.type)+')':''}${m.ref?' — '+esc(m.ref):''}</option>`).join('');
   const b=r?r.s:s;
   if(r)$('fm').value=r.m;
   const ul=[...new Set([...uchoices,...(r&&r.u?[r.u]:[])])];
   $('fu').innerHTML='<option value="">— Choisir —</option>'+ul.map(u=>`<option value="${esc(u)}">${esc(u)}</option>`).join('');
-  $('fu').value=r?r.u:lastUser;$('fs').value=loc(b);$('fe').value=loc(r?r.e:b+36e5);$('fc').value=r?r.c:'';
+  $('fu').value=r?r.u:'';setDT('fs',b);setDT('fe',r?r.e:b+36e5);$('fc').value=r?r.c:'';
   $('lc').hidden=$('fc').hidden=!rcols.includes('Commentaire');
   lock(!!r);
   $('dlg').showModal();
 }
-function lock(on){['fm','fu','fs','fe','fc'].forEach(i=>$(i).disabled=!!on);$('sv').hidden=!!on;$('ed').hidden=!on;$('cl').textContent=on?'Fermer':'Annuler'}
+function lock(on){['fm','fu','fsd','fsh','fsm','fed','feh','fem','fc'].forEach(i=>$(i).disabled=!!on);$('sv').hidden=!!on;$('ed').hidden=!on;$('cl').textContent=on?'Fermer':'Annuler'}
 async function save(){
-  const m=+$('fm').value,u=$('fu').value.trim(),s=new Date($('fs').value).getTime(),e=new Date($('fe').value).getTime();
+  const m=+$('fm').value,u=$('fu').value.trim(),s=getDT('fs'),e=getDT('fe');
   const need=['Materiel','Utilisateur','Debut','Fin'].filter(c=>!rcols.includes(c));
   if(need.length){$('er').textContent='Colonnes manquantes dans la table Reservations : '+need.join(', ');return}
   const err=!m?'Choisissez un matériel.':!u?'Choisissez un utilisateur.':!(s<e)?'La fin doit être postérieure au début.':'';
