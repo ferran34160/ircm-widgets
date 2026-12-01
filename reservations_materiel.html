@@ -52,7 +52,7 @@ dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:v
 <div id="st" style="color:#b3261e;font-size:12px;margin-bottom:4px"></div><div id="cal"></div></main>
 <dialog id="dlg"><h3 style="margin-top:0">Réservation</h3>
 <label class="f">Matériel</label><select id="fm"></select>
-<label class="f">Utilisateur</label><input id="fu" list="dl" placeholder="Votre nom"><datalist id="dl"></datalist>
+<label class="f">Utilisateur</label><select id="fu"></select>
 <label class="f">Début</label><input id="fs" type="datetime-local">
 <label class="f">Fin</label><input id="fe" type="datetime-local">
 <label class="f" id="lc">Commentaire</label><textarea id="fc" rows="2"></textarea>
@@ -61,7 +61,7 @@ dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:v
 <button onclick="$('dlg').close()">Annuler</button><button class="p" onclick="save()">Enregistrer</button></div></dialog>
 <script>
 const H0=7,H1=21,HP=40,PAL=['#b9567f','#3a86c8','#2e9e6b','#d98a1f','#7e57c2','#c0504d','#1f9aa8','#8a6d3b','#5b7083','#a24ca8'];
-let view='month',cur=new Date(),res=[],mat={},users=new Set(),off=new Set(),editing=null,armed=0,lastUser='',rcols=[];
+let view='month',cur=new Date(),res=[],mat={},users=new Set(),off=new Set(),editing=null,armed=0,lastUser='',rcols=[],uchoices=[];
 try{lastUser=localStorage.getItem('resUser')||''}catch(e){}
 const $=id=>document.getElementById(id);
 const sd=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
@@ -79,12 +79,17 @@ async function load(){
   try{
     const rt=await grist.docApi.fetchTable('Reservations');rcols=Object.keys(rt);
     const all=rt.id.map((id,i)=>{const o={id};rcols.forEach(c=>o[c]=rt[c][i]);return o});
+    try{
+      const tb=await grist.docApi.fetchTable('_grist_Tables'),ti=tb.id[tb.tableId.indexOf('Reservations')];
+      const cl=await grist.docApi.fetchTable('_grist_Tables_column'),k=cl.id.findIndex((_,i)=>cl.parentId[i]===ti&&cl.colId[i]==='Utilisateur');
+      uchoices=k>=0?(JSON.parse(cl.widgetOptions[k]||'{}').choices||[]):[];
+    }catch(z){uchoices=[]}
     const t=await grist.docApi.fetchTable('Materiel');
     mat={};
     t.id.forEach((id,i)=>mat[id]={id,nom:t.Nom[i]||'',type:t.Type?t.Type[i]||'':'',ref:t.Reference?t.Reference[i]||'':'',actif:t.Actif?t.Actif[i]!==false:true});
     res=all.map(r=>({id:r.id,m:r.Materiel,u:r.Utilisateur||'',s:ms(r.Debut),e:ms(r.Fin),c:r.Commentaire||''})).filter(r=>r.s&&r.e&&mat[r.m]);
     $('st').textContent=all.length>res.length?`${all.length-res.length} réservation(s) non affichée(s) : matériel introuvable ou dates vides.`:'';
-    users=new Set(res.map(r=>r.u).filter(Boolean));
+    users=new Set([...uchoices,...res.map(r=>r.u).filter(Boolean)]);
     fillFilters();render();
   }catch(z){$('st').textContent='Erreur de chargement : '+z.message}
 }
@@ -93,7 +98,6 @@ function fillFilters(){
   $('ft').innerHTML='<option value="">Tous les types</option>'+ts.map(t=>`<option>${esc(t)}</option>`).join('');$('ft').value=tv;
   const us=[...users].sort((a,b)=>a.localeCompare(b,'fr'));
   $('ul').innerHTML=us.map(u=>`<label class="u"><input type="checkbox" data-u="${esc(u)}" ${off.has(u)?'':'checked'}>${esc(u)}</label>`).join('');
-  $('dl').innerHTML=us.map(u=>`<option value="${esc(u)}">`).join('');
   $('all').checked=!off.size;
 }
 const vis=r=>{const m=mat[r.m];return(!$('ft').value||m.type===$('ft').value)&&m.nom.toLowerCase().includes($('fn').value.toLowerCase())&&m.ref.toLowerCase().includes($('fr').value.toLowerCase())&&!off.has(r.u)};
@@ -153,6 +157,8 @@ function openForm(r,s){
   $('fm').innerHTML=ms.map(m=>`<option value="${m.id}">${esc(m.nom)}${m.type?' ('+esc(m.type)+')':''}${m.ref?' — '+esc(m.ref):''}</option>`).join('');
   const b=r?r.s:s;
   if(r)$('fm').value=r.m;
+  const ul=[...new Set([...uchoices,...(r&&r.u?[r.u]:[])])];
+  $('fu').innerHTML='<option value="">— Choisir —</option>'+ul.map(u=>`<option value="${esc(u)}">${esc(u)}</option>`).join('');
   $('fu').value=r?r.u:lastUser;$('fs').value=loc(b);$('fe').value=loc(r?r.e:b+36e5);$('fc').value=r?r.c:'';
   $('lc').hidden=$('fc').hidden=!rcols.includes('Commentaire');
   $('dlg').showModal();
@@ -161,7 +167,7 @@ async function save(){
   const m=+$('fm').value,u=$('fu').value.trim(),s=new Date($('fs').value).getTime(),e=new Date($('fe').value).getTime();
   const need=['Materiel','Utilisateur','Debut','Fin'].filter(c=>!rcols.includes(c));
   if(need.length){$('er').textContent='Colonnes manquantes dans la table Reservations : '+need.join(', ');return}
-  const err=!m?'Choisissez un matériel.':!u?'Indiquez votre nom.':!(s<e)?'La fin doit être postérieure au début.':'';
+  const err=!m?'Choisissez un matériel.':!u?'Choisissez un utilisateur.':!(s<e)?'La fin doit être postérieure au début.':'';
   const x=err?null:res.find(r=>r.m===m&&(!editing||r.id!==editing.id)&&r.s<e&&s<r.e);
   if(err||x){$('er').textContent=err||`Déjà réservé par ${x.u} du ${full(x.s)} au ${full(x.e)}.`;return}
   lastUser=u;try{localStorage.setItem('resUser',u)}catch(z){}
