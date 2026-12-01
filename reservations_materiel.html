@@ -58,7 +58,7 @@ dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:v
 <label class="f" id="lc">Commentaire</label><textarea id="fc" rows="2"></textarea>
 <p id="er" style="color:#b3261e;margin:8px 0"></p>
 <div class="bar"><button class="d" id="del" onclick="del()">Supprimer</button><span class="sp"></span>
-<button onclick="$('dlg').close()">Annuler</button><button class="p" onclick="save()">Enregistrer</button></div></dialog>
+<button id="cl" onclick="$('dlg').close()">Annuler</button><button class="p" id="ed" onclick="lock(0)">Modifier</button><button class="p" id="sv" onclick="save()">Enregistrer</button></div></dialog>
 <script>
 const H0=7,H1=21,HP=40,PAL=['#b9567f','#3a86c8','#2e9e6b','#d98a1f','#7e57c2','#c0504d','#1f9aa8','#8a6d3b','#5b7083','#a24ca8'];
 let view='month',cur=new Date(),res=[],mat={},users=new Set(),off=new Set(),editing=null,armed=0,lastUser='',rcols=[],uchoices=[];
@@ -161,14 +161,16 @@ function openForm(r,s){
   $('fu').innerHTML='<option value="">— Choisir —</option>'+ul.map(u=>`<option value="${esc(u)}">${esc(u)}</option>`).join('');
   $('fu').value=r?r.u:lastUser;$('fs').value=loc(b);$('fe').value=loc(r?r.e:b+36e5);$('fc').value=r?r.c:'';
   $('lc').hidden=$('fc').hidden=!rcols.includes('Commentaire');
+  lock(!!r);
   $('dlg').showModal();
 }
+function lock(on){['fm','fu','fs','fe','fc'].forEach(i=>$(i).disabled=!!on);$('sv').hidden=!!on;$('ed').hidden=!on;$('cl').textContent=on?'Fermer':'Annuler'}
 async function save(){
   const m=+$('fm').value,u=$('fu').value.trim(),s=new Date($('fs').value).getTime(),e=new Date($('fe').value).getTime();
   const need=['Materiel','Utilisateur','Debut','Fin'].filter(c=>!rcols.includes(c));
   if(need.length){$('er').textContent='Colonnes manquantes dans la table Reservations : '+need.join(', ');return}
   const err=!m?'Choisissez un matériel.':!u?'Choisissez un utilisateur.':!(s<e)?'La fin doit être postérieure au début.':'';
-  const x=err?null:res.find(r=>r.m===m&&(!editing||r.id!==editing.id)&&r.s<e&&s<r.e);
+  const x=err?null:res.find(r=>+r.m===m&&(!editing||r.id!==editing.id)&&r.s<e&&s<r.e);
   if(err||x){$('er').textContent=err||`Déjà réservé par ${x.u} du ${full(x.s)} au ${full(x.e)}.`;return}
   lastUser=u;try{localStorage.setItem('resUser',u)}catch(z){}
   const f={Materiel:m,Utilisateur:u,Debut:s/1000,Fin:e/1000};
