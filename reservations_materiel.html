@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Réservation de matériel</title>
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<!--
+Widget Grist « Réservation de matériel » — à lier à la table Reservations, accès complet.
+Tables attendues :
+  Materiel     : Nom (Texte), Type (Texte/Choix), Reference (Texte), Actif (Oui/Non, optionnel)
+  Reservations : Materiel (Référence → Materiel), Utilisateur (Texte), Debut (Date+heure),
+                 Fin (Date+heure), Commentaire (Texte)
+-->
+<style>
+:root{--b:#3aa6d4;--bg:#eef2f5;--t:#2b3a45;--l:#d5dde3}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.4 Roboto,Arial,sans-serif;color:var(--t);background:var(--bg);display:flex;height:100vh}
+aside{width:250px;background:#fff;border-right:2px solid var(--b);padding:10px;overflow:auto;flex:none}
+aside h3{margin:0 0 8px;color:var(--b);font-size:14px}
+label.f{display:block;color:#0a8f7f;font-weight:700;margin:10px 0 3px}
+input,select,textarea{width:100%;padding:6px 8px;border:1px solid var(--l);border-radius:4px;font:inherit;background:#fff;color:inherit}
+label.u{display:flex;gap:6px;align-items:center;padding:2px 0}label.u input{width:auto}
+main{flex:1;display:flex;flex-direction:column;min-width:0;padding:10px}
+.bar{display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+.t{font-size:16px;font-weight:600;margin:0 8px;text-transform:capitalize}
+button{border:1px solid var(--l);background:#fff;border-radius:4px;padding:5px 10px;cursor:pointer;font:inherit;color:inherit}
+button.on{background:#dfe6ea;font-weight:600}button.p{background:var(--b);color:#fff;border-color:var(--b)}button.d{color:#b3261e}
+.sp{flex:1}
+#cal{flex:1;overflow:auto;background:#fff;border:1px solid var(--l)}
+.mg{display:grid;grid-template-columns:repeat(7,1fr);min-height:100%}
+.mh{text-align:center;font-weight:700;padding:4px;border-bottom:1px solid var(--l);background:#f7f9fa;position:sticky;top:0;z-index:2}
+.c{border-right:1px solid var(--l);border-bottom:1px solid var(--l);min-height:92px;padding:2px;cursor:pointer;overflow:hidden}
+.c.o{background:#fafbfc;color:#99a}.c.td{background:#ecdc84}
+.c .n{text-align:right;font-size:12px}
+.ev{font-size:11px;padding:1px 4px;margin:1px 0;border-radius:3px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.tg{display:grid;grid-template-columns:44px repeat(var(--n),1fr)}
+.hl{height:40px;font-size:11px;text-align:right;padding:0 4px;color:#778}
+.dc{position:relative;border-left:1px solid var(--l);background:repeating-linear-gradient(#fff 0 39px,#e3e8ec 39px 40px);cursor:pointer}
+.ev.g{position:absolute;white-space:normal;margin:0;padding:2px 4px;border:1px solid #fff}
+dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:var(--t)}
+@media(max-width:700px){body{flex-direction:column;height:auto}aside{width:auto}}
+</style></head><body>
+<aside><h3>Afficher les réservations</h3>
+<label class="f">Type de matériel</label><select id="ft" onchange="render()"></select>
+<label class="f">Nom du matériel</label><input id="fn" placeholder="Nom du matériel" oninput="render()">
+<label class="f">Référence</label><input id="fr" placeholder="Référence" oninput="render()">
+<label class="f">Filtrer par utilisateur</label>
+<label class="u"><input type="checkbox" id="all" checked> Tout sélectionner</label><div id="ul"></div></aside>
+<main><div class="bar">
+<button onclick="nav(-1)">‹</button><span class="t" id="ti"></span><button onclick="nav(1)">›</button>
+<button onclick="cur=new Date();render()">Aujourd'hui</button><span class="sp"></span>
+<span id="vw"><button data-v="month">Mois</button><button data-v="week">Semaine</button><button data-v="day">Jour</button></span>
+<button class="p" onclick="openForm(null,Math.ceil(Date.now()/36e5)*36e5)">+ Nouvelle réservation</button></div>
+<div id="cal"></div></main>
+<dialog id="dlg"><h3 style="margin-top:0">Réservation</h3>
+<label class="f">Matériel</label><select id="fm"></select>
+<label class="f">Utilisateur</label><input id="fu" list="dl" placeholder="Votre nom"><datalist id="dl"></datalist>
+<label class="f">Début</label><input id="fs" type="datetime-local">
+<label class="f">Fin</label><input id="fe" type="datetime-local">
+<label class="f">Commentaire</label><textarea id="fc" rows="2"></textarea>
+<p id="er" style="color:#b3261e;margin:8px 0"></p>
+<div class="bar"><button class="d" id="del" onclick="del()">Supprimer</button><span class="sp"></span>
+<button onclick="$('dlg').close()">Annuler</button><button class="p" onclick="save()">Enregistrer</button></div></dialog>
+<script>
+const H0=7,H1=21,HP=40,PAL=['#b9567f','#3a86c8','#2e9e6b','#d98a1f','#7e57c2','#c0504d','#1f9aa8','#8a6d3b','#5b7083','#a24ca8'];
+let view='month',cur=new Date(),res=[],mat={},users=new Set(),off=new Set(),editing=null,armed=0,lastUser='';
+try{lastUser=localStorage.getItem('resUser')||''}catch(e){}
+const $=id=>document.getElementById(id);
+const sd=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
+const ad=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const mon=d=>ad(sd(d),-((d.getDay()+6)%7));
+const fmt=(d,o)=>d.toLocaleDateString('fr-FR',o);
+const hm=ms=>new Date(ms).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+const full=ms=>new Date(ms).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'});
+const loc=ms=>new Date(ms-new Date(ms).getTimezoneOffset()*6e4).toISOString().slice(0,16);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const col=r=>PAL[r.m%PAL.length];
+
+async function load(rows){
+  const t=await grist.docApi.fetchTable('Materiel');
+  mat={};
+  t.id.forEach((id,i)=>mat[id]={id,nom:t.Nom[i]||'',type:t.Type?t.Type[i]||'':'',ref:t.Reference?t.Reference[i]||'':'',actif:t.Actif?t.Actif[i]!==false:true});
+  res=rows.map(r=>({id:r.id,m:r.Materiel,u:r.Utilisateur||'',s:(+r.Debut||0)*1000,e:(+r.Fin||0)*1000,c:r.Commentaire||''})).filter(r=>r.s&&r.e&&mat[r.m]);
+  users=new Set(res.map(r=>r.u).filter(Boolean));
+  fillFilters();render();
+}
+function fillFilters(){
+  const ts=[...new Set(Object.values(mat).map(m=>m.type).filter(Boolean))].sort(),tv=$('ft').value;
+  $('ft').innerHTML='<option value="">Tous les types</option>'+ts.map(t=>`<option>${esc(t)}</option>`).join('');$('ft').value=tv;
+  const us=[...users].sort((a,b)=>a.localeCompare(b,'fr'));
+  $('ul').innerHTML=us.map(u=>`<label class="u"><input type="checkbox" data-u="${esc(u)}" ${off.has(u)?'':'checked'}>${esc(u)}</label>`).join('');
+  $('dl').innerHTML=us.map(u=>`<option value="${esc(u)}">`).join('');
+  $('all').checked=!off.size;
+}
+const vis=r=>{const m=mat[r.m];return(!$('ft').value||m.type===$('ft').value)&&m.nom.toLowerCase().includes($('fn').value.toLowerCase())&&m.ref.toLowerCase().includes($('fr').value.toLowerCase())&&!off.has(r.u)};
+
+function render(){
+  document.querySelectorAll('#vw button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+  const l=res.filter(vis);
+  if(view==='month')month(l);else grid(l,view==='week'?7:1);
+}
+function nav(k){cur=view==='month'?new Date(cur.getFullYear(),cur.getMonth()+k,1):ad(cur,k*(view==='week'?7:1));render()}
+const chip=(r,a)=>`<div class="ev" data-r="${r.id}" style="background:${col(r)}" title="${esc(mat[r.m].nom+' — '+r.u)}">${r.s>=a?'<b>'+hm(r.s)+'</b> ':'↳ '}${esc(mat[r.m].nom)} · ${esc(r.u)}</div>`;
+
+function month(l){
+  const st=mon(new Date(cur.getFullYear(),cur.getMonth(),1)),today=sd(new Date()).getTime();
+  $('ti').textContent=fmt(cur,{month:'long',year:'numeric'});
+  let h='<div class="mg">'+['lun.','mar.','mer.','jeu.','ven.','sam.','dim.'].map(d=>`<div class="mh">${d}</div>`).join('');
+  for(let i=0;i<42;i++){
+    const d=ad(st,i),a=d.getTime(),b=ad(d,1).getTime(),ev=l.filter(r=>r.s<b&&r.e>a).sort((x,y)=>x.s-y.s);
+    h+=`<div class="c${d.getMonth()!==cur.getMonth()?' o':''}${a===today?' td':''}" data-d="${a}"><div class="n">${d.getDate()}</div>`
+      +ev.slice(0,4).map(r=>chip(r,a)).join('')+(ev.length>4?`<div class="ev" style="background:#889">+${ev.length-4} autres</div>`:'')+'</div>';
+  }
+  $('cal').innerHTML=h+'</div>';
+}
+function grid(l,n){
+  const st=n===7?mon(cur):sd(cur),hrs=H1-H0;
+  $('ti').textContent=n===7?`${fmt(st,{day:'numeric',month:'short'})} – ${fmt(ad(st,6),{day:'numeric',month:'short',year:'numeric'})}`:fmt(st,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  let h=`<div class="tg" style="--n:${n}"><div class="mh"></div>`;
+  for(let i=0;i<n;i++)h+=`<div class="mh">${fmt(ad(st,i),{weekday:'short',day:'numeric'})}</div>`;
+  h+='<div>'+Array.from({length:hrs},(_,i)=>`<div class="hl">${H0+i}h</div>`).join('')+'</div>';
+  for(let i=0;i<n;i++){
+    const d=ad(st,i),a=d.getTime(),b=ad(d,1).getTime(),ev=l.filter(r=>r.s<b&&r.e>a).sort((x,y)=>x.s-y.s),lanes=[];
+    ev.forEach(r=>{let k=lanes.findIndex(e=>e<=r.s);if(k<0){k=lanes.length;lanes.push(0)}lanes[k]=r.e;r.k=k});
+    h+=`<div class="dc" data-d="${a}" style="height:${hrs*HP}px">`+ev.map(r=>{
+      const t=Math.max(0,(Math.max(r.s,a)-a)/36e5-H0),e=Math.min(hrs,(Math.min(r.e,b)-a)/36e5-H0);
+      if(e<=t)return'';
+      return`<div class="ev g" data-r="${r.id}" style="top:${t*HP}px;height:${Math.max(e-t,.4)*HP}px;left:${r.k*100/lanes.length}%;width:${100/lanes.length}%;background:${col(r)}" title="${esc(mat[r.m].nom+' — '+r.u)}"><b>${hm(r.s)}</b> ${esc(mat[r.m].nom)}<br>${esc(r.u)}</div>`;
+    }).join('')+'</div>';
+  }
+  $('cal').innerHTML=h+'</div>';
+}
+
+$('vw').onclick=e=>{if(e.target.dataset.v){view=e.target.dataset.v;render()}};
+$('ul').onchange=e=>{off[e.target.checked?'delete':'add'](e.target.dataset.u);$('all').checked=!off.size;render()};
+$('all').onchange=e=>{if(e.target.checked)off.clear();else users.forEach(u=>off.add(u));fillFilters();render()};
+$('cal').onclick=e=>{
+  const ev=e.target.closest('[data-r]');
+  if(ev)return openForm(res.find(r=>r.id==ev.dataset.r));
+  const c=e.target.closest('[data-d]');if(!c)return;
+  let s=+c.dataset.d;
+  if(c.classList.contains('dc'))s+=Math.floor((e.clientY-c.getBoundingClientRect().top)/HP+H0)*36e5;else s+=9*36e5;
+  openForm(null,s);
+};
+
+function openForm(r,s){
+  editing=r;armed=0;$('del').textContent='Supprimer';$('del').hidden=!r;$('er').textContent='';
+  const ms=Object.values(mat).filter(m=>m.actif||(r&&r.m===m.id)).sort((a,b)=>(a.type+a.nom).localeCompare(b.type+b.nom,'fr'));
+  $('fm').innerHTML=ms.map(m=>`<option value="${m.id}">${esc(m.nom)}${m.type?' ('+esc(m.type)+')':''}${m.ref?' — '+esc(m.ref):''}</option>`).join('');
+  const b=r?r.s:s;
+  if(r)$('fm').value=r.m;
+  $('fu').value=r?r.u:lastUser;$('fs').value=loc(b);$('fe').value=loc(r?r.e:b+36e5);$('fc').value=r?r.c:'';
+  $('dlg').showModal();
+}
+async function save(){
+  const m=+$('fm').value,u=$('fu').value.trim(),s=new Date($('fs').value).getTime(),e=new Date($('fe').value).getTime();
+  const err=!m?'Choisissez un matériel.':!u?'Indiquez votre nom.':!(s<e)?'La fin doit être postérieure au début.':'';
+  const x=err?null:res.find(r=>r.m===m&&(!editing||r.id!==editing.id)&&r.s<e&&s<r.e);
+  if(err||x){$('er').textContent=err||`Déjà réservé par ${x.u} du ${full(x.s)} au ${full(x.e)}.`;return}
+  lastUser=u;try{localStorage.setItem('resUser',u)}catch(z){}
+  const f={Materiel:m,Utilisateur:u,Debut:s/1000,Fin:e/1000,Commentaire:$('fc').value.trim()};
+  try{await grist.docApi.applyUserActions([editing?['UpdateRecord','Reservations',editing.id,f]:['AddRecord','Reservations',null,f]]);$('dlg').close()}
+  catch(z){$('er').textContent='Erreur : '+z.message}
+}
+async function del(){
+  if(!armed){armed=1;$('del').textContent='Confirmer ?';return}
+  try{await grist.docApi.applyUserActions([['RemoveRecord','Reservations',editing.id]]);$('dlg').close()}
+  catch(z){$('er').textContent='Erreur : '+z.message}
+}
+grist.ready({requiredAccess:'full'});
+grist.onRecords(load);
+render();
+</script></body></html>
