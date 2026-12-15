@@ -40,9 +40,8 @@ dialog{border:1px solid var(--l);border-radius:8px;width:min(420px,92vw);color:v
 @media(max-width:700px){body{flex-direction:column;height:auto}aside{width:auto}}
 </style></head><body>
 <aside><h3>Afficher les réservations</h3>
-<label class="f">Type de matériel</label><select id="ft" onchange="render()"></select>
-<label class="f">Nom du matériel</label><input id="fn" placeholder="Nom du matériel" oninput="render()">
-<label class="f">Référence</label><input id="fr" placeholder="Référence" oninput="render()">
+<label class="f">Type de matériel</label><select id="ft" onchange="fillFilters();render()"></select>
+<label class="f">Nom du matériel</label><select id="fn" onchange="render()"></select>
 <label class="f">Filtrer par utilisateur</label>
 <label class="u"><input type="checkbox" id="all" checked> Tout sélectionner</label><div id="ul"></div></aside>
 <main><div class="bar">
@@ -103,11 +102,13 @@ async function load(){
 function fillFilters(){
   const ts=[...new Set(Object.values(mat).map(m=>m.type).filter(Boolean))].sort(),tv=$('ft').value;
   $('ft').innerHTML='<option value="">Tous les types</option>'+ts.map(t=>`<option>${esc(t)}</option>`).join('');$('ft').value=tv;
+  const nv=$('fn').value,tf=$('ft').value,ns=[...new Set(Object.values(mat).filter(m=>!tf||m.type===tf).map(m=>m.nom).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+  $('fn').innerHTML='<option value="">Tous les matériels</option>'+ns.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');$('fn').value=ns.includes(nv)?nv:'';
   const us=[...users].sort((a,b)=>a.localeCompare(b,'fr'));
   $('ul').innerHTML=us.map(u=>`<label class="u"><input type="checkbox" data-u="${esc(u)}" ${off.has(u)?'':'checked'}>${esc(u)}</label>`).join('');
   $('all').checked=!off.size;
 }
-const vis=r=>{const m=mat[r.m];return(!$('ft').value||m.type===$('ft').value)&&m.nom.toLowerCase().includes($('fn').value.toLowerCase())&&m.ref.toLowerCase().includes($('fr').value.toLowerCase())&&!off.has(r.u)};
+const vis=r=>{const m=mat[r.m];return(!$('ft').value||m.type===$('ft').value)&&(!$('fn').value||m.nom===$('fn').value)&&!off.has(r.u)};
 
 function render(){
   document.querySelectorAll('#vw button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
